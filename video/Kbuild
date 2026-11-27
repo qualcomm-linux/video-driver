@@ -34,6 +34,7 @@ QCOM_PAS_H := $(KERNEL_SRC)/include/linux/firmware/qcom/qcom_pas.h
 HAS_MDT_PAS_LOAD := $(shell grep -qs 'qcom_mdt_pas_load' $(MDT_LOADER_H) && echo yes || echo no)
 HAS_MDT_PAS_LOAD_MEM := $(shell grep -qs 'mem_region.*reloc_base' $(MDT_LOADER_H) && echo yes || echo no)
 HAS_QCOM_TEE_PAS := $(shell test -f $(QCOM_PAS_H) && echo yes || echo no)
+HAS_QCOM_PAS_MEM_PROTECT_VIDEO_VAR := $(shell grep -qs 'qcom_pas_mem_protect_video_var' $(QCOM_PAS_H) && echo yes || echo no)
 
 ifeq ($(HAS_QCOM_TEE_PAS),yes)
   ccflags-y += -DHAVE_QCOM_TEE_PAS
@@ -43,6 +44,25 @@ else ifeq ($(HAS_MDT_PAS_LOAD_MEM),yes)
   ccflags-y += -DHAVE_QCOM_MDT_PAS_LOAD_MEM
 else
   ccflags-y += -DHAVE_QCOM_MDT_PAS_LOAD
+endif
+
+# Detect PAS, DMA-BUF, and dma_fence APIs from the target kernel headers.
+ifeq ($(HAS_QCOM_PAS_MEM_PROTECT_VIDEO_VAR),yes)
+  ccflags-y += -DHAVE_QCOM_PAS_MEM_PROTECT_VIDEO_VAR
+endif
+
+DMA_BUF_H := $(KERNEL_SRC)/include/linux/dma-buf.h
+DMA_FENCE_H := $(KERNEL_SRC)/include/linux/dma-fence.h
+
+HAS_DMA_BUF_MAP_SGT := $(shell grep -qs 'dma_buf_map_sgt_unlocked' $(DMA_BUF_H) && grep -qs 'dma_buf_unmap_sgt_unlocked' $(DMA_BUF_H) && echo yes || echo no)
+HAS_DMA_FENCE_INIT_FLAGS := $(shell grep -A3 'void dma_fence_init' $(DMA_FENCE_H) | grep -qs 'unsigned long flags' && echo yes || echo no)
+
+ifeq ($(HAS_DMA_BUF_MAP_SGT),yes)
+  ccflags-y += -DMSM_VIDC_HAS_DMA_BUF_MAP_SGT=1
+endif
+
+ifeq ($(HAS_DMA_FENCE_INIT_FLAGS),yes)
+  ccflags-y += -DMSM_VIDC_HAS_DMA_FENCE_INIT_FLAGS=1
 endif
 
 ifeq ($(CONFIG_ARCH_NIOBE), y)

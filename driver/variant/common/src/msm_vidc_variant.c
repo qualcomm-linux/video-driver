@@ -12,6 +12,9 @@
 #else
 #include <linux/qcom_scm.h>
 #endif
+#if defined(HAVE_QCOM_PAS_MEM_PROTECT_VIDEO_VAR)
+#include <linux/firmware/qcom/qcom_pas.h>
+#endif
 #include <linux/soc/qcom/smem.h>
 
 #include "msm_vidc_core.h"
@@ -205,8 +208,13 @@ int msm_vidc_mem_protect_video_regions_v1(struct msm_vidc_core *core)
 		}
 	}
 
+#if defined(HAVE_QCOM_PAS_MEM_PROTECT_VIDEO_VAR)
+	rc = qcom_pas_mem_protect_video_var(cp_start, cp_size,
+			cp_nonpixel_start, cp_nonpixel_size);
+#else
 	rc = qcom_scm_mem_protect_video_var(cp_start, cp_size,
 			cp_nonpixel_start, cp_nonpixel_size);
+#endif
 	if (rc) {
 		d_vpr_e("Failed to protect memory(%d)\n", rc);
 		return rc;
@@ -239,7 +247,11 @@ int msm_vidc_mem_protect_video_regions_v2(struct msm_vidc_core *core)
 		start = cb->addr_range.start;
 		size = cb->addr_range.size;
 
+#if defined(HAVE_QCOM_PAS_MEM_PROTECT_VIDEO_VAR)
+		rc = qcom_pas_mem_protect_video_var(region, 0, start, size);
+#else
 		rc = qcom_scm_mem_protect_video_var(region, 0, start, size);
+#endif
 		if (rc) {
 			d_vpr_e("%s Failed to protect memory(%d)\n", __func__, rc);
 			return rc;
