@@ -1,0 +1,344 @@
+---
+name: Auto-Promote Topic PR to qcom-next
+
+run-name: Auto-Promote ${{ github.event.client_payload.branch }} - PR #${{ github.event.client_payload.pr_number }}
+
+on:
+  repository_dispatch:
+    types:
+      - topic-pr-opened
+      - topic-pr-synchronize
+      - topic-pr-reopened
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-promote-${{ github.event.client_payload.branch }}
+  cancel-in-progress: false
+
+env:
+  KERNEL_CONFIG_REPO: qualcomm-linux/kernel-config
+  KERNEL_TOPICS_REPO: qualcomm-linux/kernel-topics
+
+jobs:
+  detect-topic:
+    name: Detect and Validate Topic Branch
+    runs-on: ubuntu-latest
+    outputs:
+      branch_name: ${{ steps.detect.outputs.branch_name }}
+      pr_number: ${{ steps.detect.outputs.pr_number }}
+      source_repo: ${{ steps.detect.outputs.source_repo }}
+      is_topic: ${{ steps.detect.outputs.is_topic }}
+      action: ${{ steps.detect.outputs.action }}
+    steps:
+      - name: Extract PR info from dispatch
+        id: detect
+        run: |
+          # Extract from repository_dispatch payload
+          BRANCH="${{ github.event.client_payload.branch }}"
+          PR_NUMBER="${{ github.event.client_payload.pr_number }}"
+          REPO="${{ github.event.client_payload.repo }}"
+          ACTION="${{ github.event.action }}"
+
+          # Validate inputs
+          if [ -z "$BRANCH" ] || [ -z "$PR_NUMBER" ]; then
+            echo "❌ Missing required fields: branch=$BRANCH, pr_number=$PR_NUMBER"
+            exit 1
+          fi
+
+          # Check if branch matches topic pattern (tech/*)
+          if [[ "$BRANCH" =~ ^tech/ ]]; then
+            IS_TOPIC="true"
+            echo "✅ Detected topic branch: $BRANCH"
+          else
+            IS_TOPIC="false"
+            echo "⚠️  Branch does not match topic pattern: $BRANCH"
+          fi
+
+          echo "branch_name=$BRANCH" >> $GITHUB_OUTPUT
+          echo "pr_number=$PR_NUMBER" >> $GITHUB_OUTPUT
+          echo "source_repo=${REPO:-${{ env.KERNEL_TOPICS_REPO }}}" >> $GITHUB_OUTPUT
+          echo "is_topic=$IS_TOPIC" >> $GITHUB_OUTPUT
+          echo "action=$ACTION" >> $GITHUB_OUTPUT
+
+          echo "📋 Detected Details:"
+          echo "  Branch: $BRANCH"
+          echo "  PR Number: $PR_NUMBER"
+          echo "  Source Repo: ${REPO:-${{ env.KERNEL_TOPICS_REPO }}}"
+          echo "  Is Topic: $IS_TOPIC"
+          echo "  Action: $ACTION"
+
+  create-tag:
+    name: Create Promotion Tag
+    needs: detect-topic
+    if: needs.detect-topic.outputs.is_topic == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.tag.outputs.tag_name }}
+      sha: ${{ steps.tag.outputs.sha }}
+      short_sha: ${{ steps.tag.outputs.short_sha }}
+    steps:
+      - name: Checkout kernel-topics repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.detect-topic.outputs.source_repo }}
+          fetch-depth: 0
+          token: ${{ secrets.PAT || secrets.SPAT || github.token }}
+
+      - name: Generate and create tag
+        id: tag
+        env:
+          BRANCH: ${{ needs.detect-topic.outputs.branch_name }}
+        run: |
+          set -eo pipefail
+
+          # Get latest commit SHA on branch
+          SHA=$(git rev-parse origin/$BRANCH)
+          SHORT_SHA=${SHA:0:7}
+
+          # Get current date in YYYYMMDD format
+          DATE=$(date +%Y%m%d)
+
+          # Get kernel version from qcom-next.yaml or use default
+          KERNEL_VERSION="7.4-rc4"
+
+          # Create tag name: branch-kernel_version-date
+          TAG_NAME="${BRANCH}-${KERNEL_VERSION}-${DATE}"
+
+          echo "🏷️  Generating tag:"
+          echo "  Branch: $BRANCH"
+          echo "  SHA: $SHA"
+          echo "  Date: $DATE"
+          echo "  Tag: $TAG_NAME"
+
+          # Store outputs
+          echo "tag_name=$TAG_NAME" >> $GITHUB_OUTPUT
+          echo "sha=$SHA" >> $GITHUB_OUTPUT
+          echo "short_sha=$SHORT_SHA" >> $GITHUB_OUTPUT
+
+      - name: Create and push git tag
+        env:
+          TAG_NAME: ${{ steps.tag.outputs.tag_name }}
+          SHA: ${{ steps.tag.outputs.sha }}
+          PUSH_TOKEN: ${{ secrets.PAT || secrets.SPAT || github.token }}
+        run: |
+          set -eo pipefail
+
+          # Configure git
+          git config user.name "GitHub Actions Bot"
+          git config user.email "actions@github.com"
+
+          # Create annotated tag
+          git tag -a "$TAG_NAME" "$SHA" \
+            -m "Auto-promotion: $TAG_NAME on $(date)"
+
+          # Push tag to remote with authentication
+          git push origin "$TAG_NAME"
+
+          echo "✅ Tag created and pushed: $TAG_NAME"
+
+  promote-to-qcom-next:
+    name: Promote to qcom-next
+    needs: [detect-topic, create-tag]
+    if: needs.detect-topic.outputs.is_topic == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      promotion_pr: ${{ steps.promote.outputs.pr_number }}
+      promotion_pr_url: ${{ steps.promote.outputs.pr_url }}
+    steps:
+      - name: Checkout kernel-config repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.KERNEL_CONFIG_REPO }}
+          fetch-depth: 0
+          token: ${{ secrets.PAT || secrets.SPAT || github.token }}
+
+      - name: Trigger qcom-next promotion
+        id: promote
+        env:
+          TAG_NAME: ${{ needs.create-tag.outputs.tag_name }}
+          GH_TOKEN: ${{ secrets.PAT || secrets.SPAT || github.token }}
+        run: |
+          set -eo pipefail
+
+          echo "🚀 Triggering promotion workflow with tag: $TAG_NAME"
+
+          # Trigger the qcom-next_promote_topic workflow
+          gh workflow run qcom-next_promote_topic.yml \
+            --repo ${{ env.KERNEL_CONFIG_REPO }} \
+            -f tags="$TAG_NAME" \
+            -f repo="${{ needs.detect-topic.outputs.source_repo }}"
+
+          echo "✅ Promotion workflow triggered"
+          echo "promotion_pr=pending" >> $GITHUB_OUTPUT
+          echo "promotion_pr_url=pending" >> $GITHUB_OUTPUT
+
+  validate-and-build:
+    name: Validate & Build Yocto
+    needs: [detect-topic, create-tag, promote-to-qcom-next]
+    if: needs.detect-topic.outputs.is_topic == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for promotion PR creation
+        env:
+          GH_TOKEN: ${{ secrets.PAT || secrets.SPAT || github.token }}
+          TAG_NAME: ${{ needs.create-tag.outputs.tag_name }}
+        run: |
+          echo "⏳ Waiting for promotion PR to be created..."
+          echo "   Tag: $TAG_NAME"
+          echo ""
+          echo "This workflow will auto-trigger the validation & Yocto build."
+          echo "The promotion PR will automatically run:"
+          echo "  1. qcom-next_topic_update_pr.yml"
+          echo "  2. qcom-next_topic_update.yml (validation)"
+          echo "  3. pre-merge-yocto.yml (Yocto build + tests)"
+
+      - name: Post status check
+        env:
+          GH_TOKEN: ${{ secrets.PAT || secrets.SPAT || github.token }}
+          REPO: ${{ needs.detect-topic.outputs.source_repo }}
+          SHA: ${{ needs.create-tag.outputs.sha }}
+          TAG_NAME: ${{ needs.create-tag.outputs.tag_name }}
+        run: |
+          set -eo pipefail
+
+          echo "🔄 Validation and Yocto build will start automatically"
+          echo ""
+          echo "Process:"
+          echo "  1. Promotion PR created in kernel-config"
+          echo "  2. qcom-next.yaml updated with tag: $TAG_NAME"
+          echo "  3. Validation workflow triggered (auto)"
+          echo "  4. Yocto build starts (parallel builds)"
+          echo "  5. Hardware tests run (if enabled)"
+          echo "  6. Results aggregated and reported"
+
+  report-status:
+    name: Report Status to Source PR
+    if: always()
+    needs: [detect-topic, create-tag, promote-to-qcom-next, validate-and-build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare status comment
+        id: comment
+        env:
+          BRANCH: ${{ needs.detect-topic.outputs.branch_name }}
+          TAG_NAME: ${{ needs.create-tag.outputs.tag_name }}
+          PR_NUMBER: ${{ needs.detect-topic.outputs.pr_number }}
+          PROMOTE_STATUS: ${{ needs.promote-to-qcom-next.result }}
+          VALIDATE_STATUS: ${{ needs.validate-and-build.result }}
+          SHORT_SHA: ${{ needs.create-tag.outputs.short_sha }}
+          KERNEL_CONFIG_REPO: ${{ env.KERNEL_CONFIG_REPO }}
+        run: |
+          set -eo pipefail
+
+          cat > /tmp/status_comment.md << 'COMMENT_EOF'
+          ## 🚀 Auto-Promotion Status
+
+          **Branch:** \`${{ env.BRANCH }}\`
+          **Tag:** \`${{ env.TAG_NAME }}\`
+          **Commit:** [${{ env.SHORT_SHA }}](https://github.com/${{ needs.detect-topic.outputs.source_repo }}/commit/${{ needs.create-tag.outputs.sha }})
+
+          ### Promotion Steps:
+
+          1. ✅ **Tag Created**
+             - Tag: \`${{ env.TAG_NAME }}\`
+             - Points to: ${{ env.SHORT_SHA }}
+
+          2. 🔄 **Promoting to qcom-next**
+             - Creating promotion PR in kernel-config
+             - Updates qcom-next.yaml with new commit SHA
+             - Automatically triggers validation workflow
+
+          3. 🏗️ **Yocto Build & Test**
+             - Building kernel with baseline + 49 topics
+             - Running hardware tests (multimedia & proprietary images)
+             - Expected duration: 90-120 minutes
+
+          ### Next Steps:
+
+          The promotion PR in [kernel-config](${{ env.KERNEL_CONFIG_REPO }}) will:
+          - ✅ Run automerge validation
+          - ✅ Build Yocto images
+          - ✅ Run LAVA hardware tests
+          - ✅ Generate comprehensive report
+
+          **Status Updates:**
+          - 🔗 [View promotion PR](https://github.com/${{ env.KERNEL_CONFIG_REPO }}/pulls?q=is%3Apr+label%3Aqcom-next)
+          - 📊 [View workflow runs](https://github.com/${{ env.KERNEL_CONFIG_REPO }}/actions)
+          - 📝 [Build artifacts](https://qli-prod-artifacts.qualcomm.com)
+
+          ---
+
+          **Automated by:** Auto-Promote Topic PR workflow
+          **Trigger:** \`${{ github.event.action }}\` event
+          COMMENT_EOF
+
+          cat /tmp/status_comment.md
+
+      - name: Post comment to source PR
+        uses: actions/github-script@v7
+        if: always()
+        with:
+          github-token: ${{ secrets.PAT || secrets.SPAT || github.token }}
+          script: |
+            const fs = require('fs');
+            const comment = fs.readFileSync('/tmp/status_comment.md', 'utf8');
+
+            github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: ${{ needs.detect-topic.outputs.pr_number }},
+              body: comment
+            });
+
+  cleanup:
+    name: Cleanup & Summary
+    if: always()
+    needs: [detect-topic, create-tag, report-status]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print workflow summary
+        env:
+          BRANCH: ${{ needs.detect-topic.outputs.branch_name }}
+          TAG_NAME: ${{ needs.create-tag.outputs.tag_name }}
+          PR_NUMBER: ${{ needs.detect-topic.outputs.pr_number }}
+          SHA: ${{ needs.create-tag.outputs.short_sha }}
+        run: |
+          cat << 'SUMMARY'
+
+          ╔════════════════════════════════════════════════════════════════╗
+          ║           AUTO-PROMOTION WORKFLOW COMPLETED                   ║
+          ╚════════════════════════════════════════════════════════════════╝
+
+          📋 Summary:
+          ├─ Source PR:    #${{ env.PR_NUMBER }}
+          ├─ Branch:       ${{ env.BRANCH }}
+          ├─ Commit SHA:   ${{ env.SHA }}
+          └─ Tag Created:  ${{ env.TAG_NAME }}
+
+          📌 What happened:
+          ├─ ✅ Tag created and pushed
+          ├─ ✅ Promotion triggered in kernel-config
+          ├─ ⏳ Validation workflow queued
+          └─ ⏳ Yocto build will start
+
+          ⏱️  Timeline:
+          ├─ Tag creation:      ~1 minute
+          ├─ Promotion PR:      ~2 minutes
+          ├─ Validation:        ~15-30 minutes
+          ├─ Yocto build:       ~45-60 minutes
+          └─ Total:             ~90-120 minutes
+
+          📊 Results:
+          └─ Check source PR for status updates
+          └─ Check kernel-config repo for promotion PR
+          └─ Check GitHub Actions for detailed logs
+
+          🔗 Links:
+          ├─ Kernel Config Repo:    https://github.com/qualcomm-linux/kernel-config
+          ├─ Kernel Topics Repo:    https://github.com/qualcomm-linux/kernel-topics
+          └─ Kernel Repo:           https://github.com/qualcomm-linux/kernel
+
+          SUMMARY

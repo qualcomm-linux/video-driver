@@ -1,0 +1,116 @@
+# Auto-Promotion Configuration for Kernel Topics
+
+auto_promotion:
+  enabled: true
+  description: "Automatically promote kernel topic branches to qcom-next"
+
+  # Branches to auto-promote
+  branches:
+    patterns:
+      - "tech/.*"           # Match all tech/* branches
+    exclude:
+      - "tech/wip/*"        # Exclude work-in-progress
+      - "tech/experimental/*" # Exclude experimental branches
+
+  # Tag naming convention
+  tags:
+    format: "{branch}-{kernel_version}-{date}"
+    # Example: tech/mm/video-7.4-rc4-20261203
+    kernel_versions:
+      qcom-next-staging: "7.4-rc4"
+      qcom-6.18.y: "6.18"
+      default: "7.4-rc4"
+
+  # Validation requirements
+  validation:
+    merge_conflicts: reject      # Fail if conflicts detected
+    yocto_build: required        # Kernel must build successfully
+    lava_tests: required         # Hardware tests must pass
+    min_pass_rate: 90            # 90% of tests must pass
+
+  # Notifications
+  notifications:
+    enabled: true
+    channels:
+      - type: github_pr_comment
+        enabled: true
+      - type: slack
+        enabled: false
+        webhook: ${{ secrets.SLACK_WEBHOOK }}
+      - type: email
+        enabled: false
+        recipients:
+          - team@qualcomm.com
+
+  # Retry policy
+  retries:
+    build_failure: 2             # Retry build twice on failure
+    test_failure: 1              # Retry tests once on failure
+    merge_conflict: 0            # Don't retry on conflicts
+
+# Per-branch overrides
+branches:
+  tech/mm/video:
+    auto_promote: true
+    description: "Video/Multimedia kernel topic"
+    validation:
+      yocto_build: required
+      lava_tests: required
+      min_pass_rate: 90
+    notifications:
+      slack: true
+
+  tech/bsp/clk:
+    auto_promote: true
+    description: "Clock/BSP kernel topic"
+    validation:
+      yocto_build: required
+      lava_tests: required
+
+  tech/bsp/interconnect:
+    auto_promote: true
+    description: "Interconnect/BSP kernel topic"
+    validation:
+      yocto_build: required
+      lava_tests: required
+
+  tech/security/firmware-smc:
+    auto_promote: true
+    description: "Security/Firmware kernel topic"
+    validation:
+      yocto_build: required
+      lava_tests: required
+
+# Workflow triggers
+triggers:
+  manual_dispatch: true           # Allow manual workflow dispatch
+  pr_events:
+    - opened
+    - synchronize
+    - reopened
+
+  # Webhook configuration
+  webhook:
+    enabled: false
+    # This would be deployed to your infrastructure
+    # e.g., AWS Lambda, Cloud Run, etc.
+    endpoint: ""  # Set to your webhook endpoint
+
+  # Polling configuration (alternative to webhook)
+  polling:
+    enabled: true
+    interval_minutes: 30          # Check every 30 minutes
+    batch_size: 10                # Process up to 10 PRs per run
+
+# Logging and diagnostics
+logging:
+  level: "INFO"                   # INFO, DEBUG, ERROR
+  store_artifacts: true           # Store workflow logs
+  retention_days: 30              # Keep logs for 30 days
+
+# Safety gates
+safety:
+  dry_run: false                  # Set true to simulate without promoting
+  require_approval: false         # Require manual approval before promoting
+  block_on_draft: true            # Don't promote if PR is marked as draft
+  block_on_failed_checks: true    # Don't promote if PR checks failed
