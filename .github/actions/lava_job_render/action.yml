@@ -14,37 +14,37 @@ inputs:
     description: LAVA device type name
     required: true
 
-  presigned_urls_file:
-    description: Absolute path to presigned_urls.json
+  direct_urls_file:
+    description: Absolute path to direct_urls.json
     required: true
 
 runs:
   using: composite
 
   steps:
-    - name: Extract presigned build archive URL
+    - name: Extract direct build archive URL
       id: extract_urls
       shell: bash
       env:
         MACHINE: ${{ inputs.machine }}
-        PRESIGNED_FILE: ${{ inputs.presigned_urls_file }}
+        DIRECT_FILE: ${{ inputs.direct_urls_file }}
       run: |
         set -euo pipefail
 
         build_key="${MACHINE}_build.tar.gz"
 
-        if [ ! -f "$PRESIGNED_FILE" ]; then
-          echo "::error::Presigned URL file not found: $PRESIGNED_FILE"
+        if [ ! -f "$DIRECT_FILE" ]; then
+          echo "::error::Direct URL file not found: $DIRECT_FILE"
           exit 1
         fi
 
-        jq empty "$PRESIGNED_FILE"
+        jq empty "$DIRECT_FILE"
 
-        echo "=== Presigned URL keys ==="
-        jq -r 'keys[]' "$PRESIGNED_FILE"
+        echo "=== Direct URL keys ==="
+        jq -r 'keys[]' "$DIRECT_FILE"
 
         build_url="$(
-          jq -r --arg key "$build_key" '.[$key] // empty' "$PRESIGNED_FILE"
+          jq -r --arg key "$build_key" '.[$key] // empty' "$DIRECT_FILE"
         )"
 
         if [ -z "$build_url" ]; then
