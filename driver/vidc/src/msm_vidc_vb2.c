@@ -228,6 +228,24 @@ exit:
 }
 #endif
 
+/*
+ * The DMA memory of an MMAP buffer is held by its vb2 buffer, by every
+ * dma-buf exported from it and by every userspace mapping. Each holder drops
+ * its reference here and the last one frees the memory.
+ */
+static void msm_vb2_dma_buf_info_put(struct msm_vidc_dma_buf_info *dinfo)
+{
+	if (!refcount_dec_and_test(&dinfo->refcount))
+		return;
+
+	d_vpr_h("%s: dma_free_attrs: device_addr %#llx, size %u\n",
+		__func__, dinfo->device_addr, dinfo->buffer_size);
+	dma_free_attrs(dinfo->dev, dinfo->buffer_size, dinfo->kvaddr,
+		       dinfo->device_addr, dinfo->dma_attrs);
+	msm_vidc_put_dinfo_sg_table(dinfo);
+	kfree(dinfo);
+}
+
 void msm_vb2_vm_open(struct vm_area_struct *vma)
 {
 	struct vb2_vmarea_handler *h = vma->vm_private_data;
@@ -247,10 +265,11 @@ void msm_vb2_vm_close(struct vm_area_struct *vma)
 	if (IS_ERR_OR_NULL(h))
 		return;
 
-	refcount_dec(h->refcount);
-	d_vpr_l("%s: refcount decremented to %d dma_buf: %pK\n", __func__,
-		refcount_read(h->refcount), h->arg);
-
+	/*
+	 * A mapping made on the video node is the last holder when the queue
+	 * was freed before the munmap, so this can free the buffer.
+	 */
+	msm_vb2_dma_buf_info_put(container_of(h, struct msm_vidc_dma_buf_info, handler));
 }
 
 static const struct vm_operations_struct msm_vb2_vm_dma_ops = {
@@ -262,11 +281,9 @@ void msm_vb2_put(void *buf_priv)
 {
 	struct msm_vidc_buffer *buf = buf_priv;
 	struct msm_vidc_buffer *temp, *dummy;
-	enum msm_vidc_buffer_region region;
+	struct msm_vidc_dma_buf_info *dinfo;
 	struct msm_vidc_buffers *buffers;
-	struct context_bank_info *cb;
 	struct msm_vidc_inst *inst;
-	struct msm_vidc_core *core;
 
 	if (IS_ERR_OR_NULL(buf_priv))
 		return;
@@ -275,39 +292,18 @@ void msm_vb2_put(void *buf_priv)
 	if (!inst || !inst->core)
 		return;
 
-	core = inst->core;
-
-	region = call_mem_op(core, buffer_region, inst, buf->type);
-	cb = msm_vidc_get_context_bank_for_region(inst->core, region);
-	if (!cb) {
-		i_vpr_e(inst, "%s: failed to get context bank device\n", __func__);
-		return;
-	}
-
-	if (buf->dma_buf_info) {
-		if (refcount_dec_and_test(&buf->dma_buf_info->refcount)) {
-			i_vpr_h(inst, "%s: dma_free_atts: device_addr 0x%#llx, size %d\n",
-				__func__, buf->device_addr, buf->buffer_size);
-			dma_free_attrs(cb->dev, buf->buffer_size, buf->kvaddr,
-				       buf->device_addr, buf->dma_attrs);
-			/* free the base sg_table allocated in msm_vb2_alloc via
-			 * msm_vidc_get_sg_table(); without this the sg_table and its
-			 * scatter list entries are leaked every time a meta buffer
-			 * is destroyed.
-			 */
-			if (buf->sg_table_alloc)
-				msm_vidc_put_sg_table(buf);
-			kfree(buf->dma_buf_info);
-			buf->dma_buf_info = NULL;
-		} else {
-			i_vpr_l(inst, "%s: refcount decremented to %d dma_buf: %pK\n", __func__,
-				refcount_read(&buf->dma_buf_info->refcount), buf->dmabuf);
-
-			buf->dma_buf_info->buf = NULL;
-			buf->sg_table = NULL;
-			buf->sg_table_alloc = false;
-			buf->dma_buf_info = NULL;
-		}
+	dinfo = buf->dma_buf_info;
+	if (dinfo) {
+		/*
+		 * Detach before dropping the reference. Once it is gone, an
+		 * exported dma-buf or a mapping can drop the last one and free
+		 * dinfo at any time, and buf goes back to the pool below.
+		 */
+		dinfo->buf = NULL;
+		buf->dma_buf_info = NULL;
+		buf->sg_table = NULL;
+		buf->sg_table_alloc = false;
+		msm_vb2_dma_buf_info_put(dinfo);
 	}
 
 	buffers = msm_vidc_get_buffers(inst, buf->type, __func__);
@@ -487,26 +483,8 @@ static void msm_vb2_dmabuf_ops_release(struct dma_buf *dbuf)
 		return;
 
 	dinfo = dbuf->priv;
-
-	if (refcount_read(&dinfo->refcount) == 0)
-		return;
-
-	if (!refcount_dec_and_test(&dinfo->refcount)) {
-		d_vpr_l("%s: refcount decremented to %d dma_buf: %pK\n", __func__,
-			refcount_read(&dinfo->refcount), dbuf);
-		return;
-	}
-	d_vpr_h("%s: dma_free_atts: device_addr 0x%#llx, size %d\n",
-		__func__, dinfo->device_addr, dinfo->buffer_size);
-
-	dma_free_attrs(dinfo->dev, dinfo->buffer_size, dinfo->kvaddr,
-		       dinfo->device_addr, dinfo->dma_attrs);
-
-	if (dinfo->sg_table_alloc)
-		msm_vidc_put_dinfo_sg_table(dinfo);
-
-	kfree(dinfo);
 	dbuf->priv = NULL;
+	msm_vb2_dma_buf_info_put(dinfo);
 }
 
 static int
