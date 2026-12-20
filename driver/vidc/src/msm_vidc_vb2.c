@@ -919,7 +919,20 @@ static int msm_vb2_update_buffers_info(struct vb2_queue *q, struct msm_vidc_inst
 			buffers->actual_count += *num_buffers;
 	}
 
-	buffers->size = call_session_op(core, buffer_size, inst, buffer_type);
+	if (port == INPUT_PORT) {
+		/*
+		 * INPUT (bitstream) sizeimage was already computed and cached
+		 * at S_FMT time in inst->fmts[INPUT_PORT]...sizeimage. Reuse
+		 * it instead of recomputing here: msm_vidc_decoder_input_size()
+		 * branches on the global core->num_sessions, which other
+		 * instances can mutate concurrently between this instance's
+		 * own S_FMT and REQBUFS, causing the allocated buffer to be
+		 * smaller than the sizeimage already promised to userspace.
+		 */
+		buffers->size = inst->fmts[INPUT_PORT].fmt.pix_mp.plane_fmt[0].sizeimage;
+	} else {
+		buffers->size = call_session_op(core, buffer_size, inst, buffer_type);
+	}
 	if (port == INPUT_PORT || port == OUTPUT_PORT) {
 		inst->fmts[port].fmt.pix_mp.plane_fmt[0].sizeimage = buffers->size;
 		sizes = inst->fmts[port].fmt.pix_mp.plane_fmt[0].sizeimage;
