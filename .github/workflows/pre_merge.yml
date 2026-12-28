@@ -48,18 +48,18 @@ jobs:
             || github.repository }}
 
 
-  owl_build:
-    name: OWL parallel kernel and video-driver build
-    needs:
-      - loading
-    uses: qualcomm-linux/video-driver/.github/workflows/owl_build.yml@video.qclinux.main
+  # owl_build:
+  #   name: OWL parallel kernel and video-driver build
+  #   needs:
+  #     - loading
+  #   uses: qualcomm-linux/video-driver/.github/workflows/owl_build.yml@video.qclinux.main
 
   create-metadata:
     name: Create build metadata
     needs:
       - loading
       - build
-      - owl_build
+      # - owl_build
     runs-on: ubuntu-latest
 
     steps:

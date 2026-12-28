@@ -63,8 +63,8 @@
     "image_name": "qcom-multimedia-image"
   },
   "Purwa-evk": {
-    "machine": "iq-x5121-evk",
-    "kas_file": "../meta-qcom/ci/iq-x5121-evk.yml:../meta-qcom/ci/qcom-distro.yml",
+    "machine": "purwa-iot-evk",
+    "kas_file": "../meta-qcom/ci/purwa-iot-evk.yml:../meta-qcom/ci/qcom-distro.yml",
     "lavaname": "purwa-evk",
     "build_command": "bitbake qcom-multimedia-image",
     "image_name": "qcom-multimedia-image"
@@ -146,8 +146,8 @@
     "image_name": "qcom-multimedia-image"
   },
   "Purwa-linux-qcom-6.18": {
-    "machine": "iq-x5121-evk",
-    "kas_file": "../meta-qcom/ci/iq-x5121-evk.yml:../meta-qcom/ci/linux-qcom-6.18.yml:../meta-qcom/ci/qcom-distro.yml",
+    "machine": "purwa-iot-evk",
+    "kas_file": "../meta-qcom/ci/purwa-iot-evk.yml:../meta-qcom/ci/linux-qcom-6.18.yml:../meta-qcom/ci/qcom-distro.yml",
     "lavaname": "purwa-evk",
     "build_command": "bitbake qcom-multimedia-image",
     "image_name": "qcom-multimedia-image"
