@@ -670,11 +670,11 @@ jobs:
           mode: multi-upload
           upload_location: ${{ github.repository_owner }}/${{ github.event.repository.name }}/${{ github.run_id }}-${{ github.run_attempt }}/${{ matrix.build_matrix.machine }}
 
-      - name: Upload machine-specific pre-signed URLs
+      - name: Upload machine-specific direct URLs
         uses: actions/upload-artifact@v4
         with:
-          name: presigned-urls-${{ matrix.build_matrix.machine }}
-          path: ${{ github.workspace }}/presigned_urls.json
+          name: direct-urls-${{ matrix.build_matrix.machine }}
+          path: ${{ github.workspace }}/direct_urls.json
           retention-days: 7
 
       - name: Upload single build archive as workflow artifact

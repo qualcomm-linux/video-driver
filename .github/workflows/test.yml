@@ -110,17 +110,17 @@ jobs:
             echo "- Machine: \`$MACHINE\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Download machine-scoped presigned URLs
+      - name: Download machine-scoped direct URLs
         if: ${{ matrix.build_matrix.lavaname != '' }}
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           repository: ${{ inputs.build_repository }}
           run-id: ${{ inputs.build_run_id }}
-          name: presigned-urls-${{ matrix.build_matrix.machine }}
+          name: direct-urls-${{ matrix.build_matrix.machine }}
           path: ${{ github.workspace }}
 
-      - name: Verify presigned_urls.json
+      - name: Verify direct_urls.json
         if: ${{ matrix.build_matrix.lavaname != '' }}
         shell: bash
         env:
@@ -129,29 +129,29 @@ jobs:
         run: |
           set -euo pipefail
 
-          presigned_file="$WORKSPACE/presigned_urls.json"
+          direct_file="$WORKSPACE/direct_urls.json"
           build_key="${MACHINE}_build.tar.gz"
 
-          if [ ! -f "$presigned_file" ]; then
-            echo "::error::presigned_urls.json not found"
+          if [ ! -f "$direct_file" ]; then
+            echo "::error::direct_urls.json not found"
             ls -la "$WORKSPACE"
             exit 1
           fi
 
-          jq empty "$presigned_file"
+          jq empty "$direct_file"
 
-          build_url="$(jq -r --arg key "$build_key" '.[$key] // empty' "$presigned_file")"
+          build_url="$(jq -r --arg key "$build_key" '.[$key] // empty' "$direct_file")"
 
           if [ -z "$build_url" ]; then
-            echo "::error::Missing presigned URL for $build_key"
-            echo "=== Available presigned URL keys ==="
-            jq -r 'keys[]' "$presigned_file"
+            echo "::error::Missing direct URL for $build_key"
+            echo "=== Available direct URL keys ==="
+            jq -r 'keys[]' "$direct_file"
             exit 1
           fi
 
           echo "Build archive URL found for: $build_key"
-          echo "=== presigned_urls.json keys ==="
-          jq -r 'keys[]' "$presigned_file"
+          echo "=== direct_urls.json keys ==="
+          jq -r 'keys[]' "$direct_file"
 
       - name: Clone LAVA job_render repository
         if: ${{ matrix.build_matrix.lavaname != '' }}
@@ -199,7 +199,7 @@ jobs:
           docker_image: ${{ inputs.docker_image }}
           machine: ${{ matrix.build_matrix.machine }}
           lavaname: ${{ matrix.build_matrix.lavaname }}
-          presigned_urls_file: ${{ github.workspace }}/presigned_urls.json
+          direct_urls_file: ${{ github.workspace }}/direct_urls.json
 
       - name: Verify rendered LAVA job
         if: ${{ matrix.build_matrix.lavaname != '' }}
