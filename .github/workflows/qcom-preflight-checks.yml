@@ -3,7 +3,7 @@ name: QC Preflight Checks
 on:
   pull_request:
   push:
-    branches: [video.qclinux.main]
+    branches: [presignedurls]
   workflow_dispatch:
 
 jobs:
