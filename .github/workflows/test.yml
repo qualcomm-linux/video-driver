@@ -168,7 +168,7 @@ jobs:
 
           git clone \
             --depth 1 \
-            -b testing_original_job_render \
+            -b testing_original_job_render_prd \
             https://github.com/Manigurr/job_render \
             "$job_render_dir"
 
